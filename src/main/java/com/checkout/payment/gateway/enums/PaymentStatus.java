@@ -14,7 +14,7 @@ public enum PaymentStatus {
   }
 
   @JsonValue
-  public String getName() {
+  public String getValue() {
     return this.name;
   }
 }
