@@ -26,3 +26,27 @@ For documentation openAPI is included, and it can be found under the following u
 
 ## Solution notes
 See [DESIGN.md](DESIGN.md) for the implementation overview, design decisions, assumptions, test coverage and local run instructions.
+
+## Running locally
+
+Build the executable jar and start the app (port 8090):
+
+```bash
+./gradlew bootJar
+java -jar build/libs/payment-gateway-challenge-java-0.0.1-SNAPSHOT.jar
+```
+
+To exercise the full payment flow, start the bank simulator first:
+
+```bash
+docker-compose up -d bank_simulator
+```
+
+Or build and run the whole stack, including the app, in containers:
+
+```bash
+docker-compose up --build
+```
+
+Then open <http://localhost:8090/swagger-ui/index.html>. The bank URL is configurable via the
+`BANK_API_URL` environment variable (default `http://localhost:8080/payments`).

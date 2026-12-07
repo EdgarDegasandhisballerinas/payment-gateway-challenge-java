@@ -6,6 +6,7 @@
 - Layers: `PaymentGatewayController` → `PaymentGatewayService` → `BankClient` (acquiring bank simulator) + `PaymentsRepository` (in-memory repository).
 - Implements the two features required by the README: processing a payment and looking up a payment by id, plus optional idempotency-key support. No database, async processing, or bank retries were added beyond the requirements.
 - Swagger UI: <http://localhost:8090/swagger-ui/index.html>
+- **Packaging / hosting**: ships as an executable Spring Boot jar (`./gradlew bootJar`) and a two-stage Dockerfile; `docker-compose.yml` runs the app alongside the bank simulator with `BANK_API_URL` as the only externalised value.
 
 ## 2. API Contract
 
