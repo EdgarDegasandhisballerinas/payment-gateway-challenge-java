@@ -8,6 +8,25 @@
 - Swagger UI: <http://localhost:8090/swagger-ui/index.html>
 - **Packaging / hosting**: ships as an executable Spring Boot jar (`./gradlew bootJar`) and a two-stage Dockerfile; `docker-compose.yml` runs the app alongside the bank simulator with `BANK_API_URL` as the only externalised value.
 
+### Component view
+
+```mermaid
+flowchart LR
+    C["Merchant / Shopper"] --> F["TraceIdFilter<br/>(highest priority)"]
+    F --> Ctrl["PaymentGatewayController"]
+    Ctrl --> Svc["PaymentGatewayService"]
+    Svc --> Idem["IdempotencyService<br/>(in-memory)"]
+    Svc --> Bank["BankClient"]
+    Svc --> Repo["PaymentsRepository<br/>(in-memory test double)"]
+    Svc --> Met["PaymentMetrics"]
+    Bank -->|"HTTP POST /payments"| Sim["Bank Simulator<br/>(Mountebank :8080)"]
+    Ctrl -.->|"exceptions"| H["CommonExceptionHandler"]
+    H -.->|"unified ErrorResponse"| C
+    Met -->|"/actuator/prometheus"| Prom["Prometheus scrape"]
+```
+
+All collaborators are constructor-injected; the service is the only component that orchestrates bank, storage and metrics.
+
 ## 2. API Contract
 
 ### 2.1 Process a payment
@@ -40,6 +59,47 @@ Success (`200 OK`) response:
 ```
 
 The HTTP status codes, `code` values, and response text for all scenarios are defined in the **authoritative table in Section 4**
+
+Request flow (the happy path and the two early exits):
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant C as Client
+    participant Ctrl as Controller
+    participant Svc as Service
+    participant Idem as Idempotency
+    participant Bank as BankClient
+    participant Repo as Repository
+
+    C->>Ctrl: POST /payment (+ Idempotency-Key)
+    Ctrl->>Ctrl: @Valid + strict JSON binding
+    alt invalid request
+        Ctrl-->>C: 400 PAYMENT_REJECTED (bank not called)
+    else valid
+        Ctrl->>Svc: processPayment
+        Svc->>Idem: startOrReplay(key, fingerprint)
+        alt replay hit (same body)
+            Idem-->>Svc: cached response
+            Svc-->>C: 200 same id (bank not called)
+        else conflict / in progress
+            Idem-->>Svc: throw
+            Svc-->>C: 409 IDEMPOTENCY_*
+        else new request
+            Svc->>Bank: authorize
+            alt bank success
+                Bank-->>Svc: authorized true/false
+                Svc->>Repo: add(payment)
+                Svc->>Idem: complete(key)
+                Svc-->>C: 200 Authorized / Declined
+            else bank failure
+                Bank-->>Svc: Bank*Exception
+                Svc->>Idem: fail(key)
+                Svc-->>C: 503 / 502 / 500 per Section 4
+            end
+        end
+    end
+```
 
 ### 2.2 Query a payment
 
@@ -95,6 +155,21 @@ For the full HTTP status / `code` / `message` mapping see Section 4; for the ban
 
 The request-body fingerprint is SHA-256 over a normalized concatenation of five business fields (card number, expiry month, expiry year, currency, amount). Only the hash is stored, never the raw card number or CVV. **CVV is excluded from the fingerprint**: it is PCI DSS sensitive authentication data.
 
+Idempotency state machine:
+
+```mermaid
+stateDiagram-v2
+    [*] --> InProgress: putIfAbsent(key)
+    InProgress --> Completed: complete(key, response)
+    InProgress --> Failed: fail(key, reason)
+    Completed --> [*]: same body replays 200
+    Failed --> [*]: same key returns 409 (use a new key)
+    note right of InProgress
+        a concurrent duplicate
+        returns 409 IN_PROGRESS
+    end note
+```
+
 ## 3. Validation Rules
 
 | Field | Rule |
@@ -133,6 +208,21 @@ This section is the **only authoritative table** for all HTTP status codes, `cod
 | Bank 5xx / empty body / 200 missing `authorized` / malformed JSON body | 502 | `BANK_RESPONSE_INVALID` | `Bank returned an invalid response` / `Bank returned a server error` / `Bank returned an unexpected error response` | Bank called, not persisted | Do not retry blindly; reconcile to confirm |
 | Bank 4xx (gateway request rejected) | 500 | `BANK_REQUEST_INVALID` | `Bank rejected the gateway request` | Bank called, not persisted | **Do not retry**: gateway-side defect; the machine-readable code prevents callers from treating all 500s as retryable |
 | Unexpected internal service exception | 500 | `INTERNAL_ERROR` | `Internal server error` | Depends on where the exception occurred | Do not retry blindly; notify the gateway owner |
+
+How a bank call is classified (the decision tree behind the 503 / 502 / 500 split):
+
+```mermaid
+flowchart TD
+    A["BankClient.authorize()"] --> B{"Response received?"}
+    B -->|"No: timeout / connection error"| U["503 BANK_UNAVAILABLE"]
+    B -->|"Yes"| C{"HTTP status"}
+    C -->|"4xx"| R["500 BANK_REQUEST_INVALID<br/>(our defect, not retryable)"]
+    C -->|"5xx"| S["502 BANK_RESPONSE_INVALID"]
+    C -->|"2xx"| D{"body.authorized present?"}
+    D -->|"null / empty body / bad JSON"| S
+    D -->|"true"| OK["Authorized"]
+    D -->|"false"| DEC["Declined"]
+```
 
 Error mapping follows two dimensions: **responsibility and retryability**. 503 is used only for transport-level failures where **no bank response was received at all** (production overload / graceful shutdown could also use 503, but this project does not implement that). A bank response that arrived but is untrustworthy (5xx / empty body / missing field / malformed JSON) maps to 502. A bank 4xx means we sent the wrong request and is a gateway defect, mapped to 500. An unexpected internal exception is also a code defect and uses 500 — it must not be squeezed into 503 just because "the service failed", since that would signal a false retryability to callers. Exception: the simulator's bank-side 5xx for card numbers ending in 0 maps to 502 rather than 503, because that failure is deterministically non-retryable and 502 avoids misleading merchants.
 
