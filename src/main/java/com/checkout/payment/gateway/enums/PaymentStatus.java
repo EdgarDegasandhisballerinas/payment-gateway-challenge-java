@@ -7,14 +7,14 @@ public enum PaymentStatus {
   DECLINED("Declined"),
   REJECTED("Rejected");
 
-  private final String name;
+  private final String displayValue;
 
-  PaymentStatus(String name) {
-    this.name = name;
+  PaymentStatus(String displayValue) {
+    this.displayValue = displayValue;
   }
 
   @JsonValue
   public String getValue() {
-    return this.name;
+    return this.displayValue;
   }
 }

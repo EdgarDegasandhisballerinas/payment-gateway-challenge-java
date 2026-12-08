@@ -182,6 +182,7 @@ Test classes: `PaymentGatewayServiceTest` (short name ServiceTest, 16 Mockito un
 7. ControllerTest: idempotent replay and a blank key.
 8. ObservabilityTest: traceId is generated automatically and propagated to the response header and to the bank.
 9. ObservabilityTest: custom meters are registered in the application context.
+10. ObservabilityTest: bank-call latency is recorded under separate `result` tags.
 
 ### 7.2 Error scenarios
 
@@ -196,6 +197,8 @@ Test classes: `PaymentGatewayServiceTest` (short name ServiceTest, 16 Mockito un
 9. ObservabilityTest: validation failures do not leak card numbers.
 10. ObservabilityTest: invalid payment ids are logged with traceId and counted.
 11. ObservabilityTest: an unexpected internal exception returns a unified 500 and is counted.
+12. PaymentsRepositoryTest: a failed `add` logs ERROR with the operation name and stack trace and increments `repository.error{operation=add}`.
+13. PaymentsRepositoryTest: a failed `get` logs ERROR with the operation name and increments both `repository.error{operation=get}` and the operation counter.
 
 ### 7.3 Boundaries and corner cases
 
@@ -206,7 +209,7 @@ Test classes: `PaymentGatewayServiceTest` (short name ServiceTest, 16 Mockito un
 5. MockRestServiceServer: asserts the JSON fields sent to the bank and the zero-padded `expiry_date` format.
 6. MockRestServiceServer: asserts propagation of the `X-Trace-Id` header.
 
-The items above are grouped by test intent; one item may correspond to multiple parameterized cases. Actual execution: 67 tests / 0 failures / 0 errors (Controller 44 + Service 16 + Observability 7). Run with `./gradlew cleanTest test --no-daemon`.
+The items above are grouped by test intent; one item may correspond to multiple parameterized cases. Actual execution: 70 tests / 0 failures / 0 errors (Controller 44 + Service 16 + Observability 8 + Repository 2). Run with `./gradlew cleanTest test --no-daemon`.
 
 ## 8. Observability (Logs, Metrics, Tracing)
 
@@ -227,7 +230,7 @@ The log format includes timestamp, level, thread, traceId, and logger; logback i
 | `TraceIdFilter` | Method, URI, response status, and duration for every request | INFO |
 | `PaymentGatewayService` | Payment creation result and status, idempotency hit / conflict, lookup; logs only amount and currency and **never prints card number / CVV / expiry date** | INFO/DEBUG |
 | `BankClient` | Before call: DEBUG; success: INFO; bank 4xx: ERROR (root cause, with status and body); 5xx / invalid response: ERROR; unreachable: WARN | DEBUG/INFO/WARN/ERROR |
-| `PaymentsRepository` | Each read / write and hit status (maps to DB operations in production) | DEBUG |
+| `PaymentsRepository` | Each read / write and hit status (maps to DB operations in production); on failure, ERROR with operation name, id, and stack trace, then rethrow for the global handler to return 500 | DEBUG/ERROR |
 | `CommonExceptionHandler` | Validation rejection, invalid payment id, idempotency conflict: INFO; bank unreachable: WARN; invalid bank response: ERROR; bank 4xx: WARN (root cause already logged at ERROR by BankClient, avoiding duplicate alerts); unexpected exception: ERROR with stack trace | INFO/WARN/ERROR |
 
 ### Metrics (Micrometer + Prometheus)
@@ -241,9 +244,10 @@ Depends on `spring-boot-starter-actuator` and `micrometer-registry-prometheus`. 
 | `request_rejected_total` | Counter | `reason` = `validation_failure` / `malformed_json` / `invalid_payment_id` | Rejections before business logic; an invalid GET id is not counted as a payment result, avoiding pollution of the success rate | Client-error composition, share of invalid calls |
 | `internal_error_total` | Counter | None | Unexpected exceptions caught by the fallback handler | Internal-defect rate, aid for 500 alerts |
 | `bank_call_total` | Counter | `result` = `success` / `unavailable` / `invalid_response` / `invalid_request` | Classified result of each bank call | Bank success rate, unavailability rate, failure-type distribution |
-| `bank_call_duration_seconds` | Timer (P50/P95/P99) | Only `application` | Duration of all bank calls (including failures) | Bank latency percentiles, slow-call alerts (limitation: no `result` tag, so latency cannot be compared by failure type) |
+| `bank_call_duration_seconds` | Timer (P50/P95/P99) | `result` = `success` / `unavailable` / `invalid_response` / `invalid_request` | Duration of each bank call, split by result | Bank latency percentiles by result, slow-call alerts per failure type |
 | `idempotency_outcome_total` | Counter | `result` = `replay` / `conflict` | Idempotent replays and conflicts | Replay rate, conflict rate (signal of abnormal retries) |
 | `repository_operation_total` | Counter | `operation` = `add` / `get` | In-memory repository reads and writes (maps to DB operations in production) | Read / write QPS, read-to-write ratio |
+| `repository_error_total` | Counter | `operation` = `add` / `get` | Failed repository reads / writes (DB-layer failures) | DB failure rate, failure alerts by operation |
 | `jvm_memory_used_bytes` / `jvm_threads_live_threads` / `jvm_gc_pause_seconds` | Gauge / Timer (Actuator) | `area`, `pool`, `action`, `cause` | JVM memory, threads, GC pauses | Memory / thread saturation, GC pause trends |
 
 ## 9. Known Limitations

@@ -45,6 +45,8 @@ class ObservabilityTest {
   private RestTemplate restTemplate;
   @Autowired
   private CommonExceptionHandler handler;
+  @Autowired
+  private PaymentMetrics metrics;
 
   @Test
   void generatesTraceIdWhenCallerDoesNotSupplyOne() throws Exception {
@@ -131,7 +133,30 @@ class ObservabilityTest {
     assertNotNull(registry.get("payment.result")
         .tag("status", com.checkout.payment.gateway.enums.PaymentStatus.AUTHORIZED.getValue())
         .counter());
-    assertNotNull(registry.get("bank.call.duration").timer());
+    assertNotNull(registry.get("bank.call.duration").tag("result", "success").timer());
     assertNotNull(registry.get("repository.operation").counter());
+  }
+
+  @Test
+  void bankCallLatencyIsRecordedPerResult() {
+    String[] results = {"success", "unavailable", "invalid_response", "invalid_request"};
+    double[] before = new double[results.length];
+    for (int i = 0; i < results.length; i++) {
+      before[i] = bankTimerCount(results[i]);
+    }
+
+    metrics.recordBankSuccess(1_000_000L);
+    metrics.recordBankUnavailable(1_000_000L);
+    metrics.recordBankInvalidResponse(1_000_000L);
+    metrics.recordBankInvalidRequest(1_000_000L);
+
+    for (int i = 0; i < results.length; i++) {
+      assertEquals(before[i] + 1.0, bankTimerCount(results[i]),
+          "timer for result=" + results[i] + " should increase by exactly one");
+    }
+  }
+
+  private double bankTimerCount(String result) {
+    return registry.get("bank.call.duration").tag("result", result).timer().count();
   }
 }

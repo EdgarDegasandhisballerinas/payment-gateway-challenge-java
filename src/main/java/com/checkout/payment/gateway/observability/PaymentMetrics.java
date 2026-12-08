@@ -26,13 +26,19 @@ public class PaymentMetrics {
   private final Counter internalError;
   private final Counter idempotencyReplay;
   private final Counter idempotencyConflict;
-  private final Timer bankCall;
   private final Counter bankSuccess;
   private final Counter bankUnavailable;
   private final Counter bankInvalidResponse;
   private final Counter bankInvalidRequest;
   private final Counter repositoryAdd;
   private final Counter repositoryGet;
+  private final Counter repositoryAddError;
+  private final Counter repositoryGetError;
+
+  private final Timer bankSuccessTimer;
+  private final Timer bankUnavailableTimer;
+  private final Timer bankInvalidResponseTimer;
+  private final Timer bankInvalidRequestTimer;
 
   public PaymentMetrics(MeterRegistry registry) {
     this.registry = registry;
@@ -54,8 +60,18 @@ public class PaymentMetrics {
     this.bankInvalidRequest = counter("bank.call", "result", "invalid_request");
     this.repositoryAdd = counter("repository.operation", "operation", "add");
     this.repositoryGet = counter("repository.operation", "operation", "get");
-    this.bankCall = Timer.builder("bank.call.duration")
+    this.repositoryAddError = counter("repository.error", "operation", "add");
+    this.repositoryGetError = counter("repository.error", "operation", "get");
+    this.bankSuccessTimer = bankTimer("success");
+    this.bankUnavailableTimer = bankTimer("unavailable");
+    this.bankInvalidResponseTimer = bankTimer("invalid_response");
+    this.bankInvalidRequestTimer = bankTimer("invalid_request");
+  }
+
+  private Timer bankTimer(String result) {
+    return Timer.builder("bank.call.duration")
         .description("Latency of calls to the acquiring bank")
+        .tag("result", result)
         .publishPercentiles(0.5, 0.95, 0.99)
         .register(registry);
   }
@@ -107,22 +123,22 @@ public class PaymentMetrics {
   }
 
   public void recordBankSuccess(long elapsedNanos) {
-    bankCall.record(elapsedNanos, TimeUnit.NANOSECONDS);
+    bankSuccessTimer.record(elapsedNanos, TimeUnit.NANOSECONDS);
     bankSuccess.increment();
   }
 
   public void recordBankUnavailable(long elapsedNanos) {
-    bankCall.record(elapsedNanos, TimeUnit.NANOSECONDS);
+    bankUnavailableTimer.record(elapsedNanos, TimeUnit.NANOSECONDS);
     bankUnavailable.increment();
   }
 
   public void recordBankInvalidResponse(long elapsedNanos) {
-    bankCall.record(elapsedNanos, TimeUnit.NANOSECONDS);
+    bankInvalidResponseTimer.record(elapsedNanos, TimeUnit.NANOSECONDS);
     bankInvalidResponse.increment();
   }
 
   public void recordBankInvalidRequest(long elapsedNanos) {
-    bankCall.record(elapsedNanos, TimeUnit.NANOSECONDS);
+    bankInvalidRequestTimer.record(elapsedNanos, TimeUnit.NANOSECONDS);
     bankInvalidRequest.increment();
   }
 
@@ -132,6 +148,14 @@ public class PaymentMetrics {
 
   public void recordRepositoryGet() {
     repositoryGet.increment();
+  }
+
+  public void recordRepositoryAddError() {
+    repositoryAddError.increment();
+  }
+
+  public void recordRepositoryGetError() {
+    repositoryGetError.increment();
   }
 
   public MeterRegistry registry() {

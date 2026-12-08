@@ -22,15 +22,28 @@ public class PaymentsRepository {
   }
 
   public void add(PostPaymentResponse payment) {
-    payments.put(payment.getId(), payment);
-    metrics.recordRepositoryAdd();
-    LOG.debug("Stored payment {} with status {}", payment.getId(), payment.getStatus());
+    UUID id = payment.getId();
+    try {
+      payments.put(id, payment);
+      metrics.recordRepositoryAdd();
+      LOG.debug("Stored payment {} with status {}", id, payment.getStatus());
+    } catch (RuntimeException ex) {
+      metrics.recordRepositoryAddError();
+      LOG.error("Failed to store payment {}", id, ex);
+      throw ex;
+    }
   }
 
   public Optional<PostPaymentResponse> get(UUID id) {
-    metrics.recordRepositoryGet();
-    Optional<PostPaymentResponse> result = Optional.ofNullable(payments.get(id));
-    LOG.debug("Lookup payment {} -> {}", id, result.isPresent() ? "found" : "not found");
-    return result;
+    try {
+      metrics.recordRepositoryGet();
+      Optional<PostPaymentResponse> result = Optional.ofNullable(payments.get(id));
+      LOG.debug("Lookup payment {} -> {}", id, result.isPresent() ? "found" : "not found");
+      return result;
+    } catch (RuntimeException ex) {
+      metrics.recordRepositoryGetError();
+      LOG.error("Failed to look up payment {}", id, ex);
+      throw ex;
+    }
   }
 }

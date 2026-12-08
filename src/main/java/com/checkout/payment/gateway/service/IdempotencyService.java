@@ -70,11 +70,13 @@ public class IdempotencyService {
   private Optional<PostPaymentResponse> replayOrReject(PaymentRecord record, String fingerprint) {
     if (!record.fingerprint.equals(fingerprint)) {
       throw new IdempotencyConflictException(
-          "Idempotency key already used with a different request");
+          "Idempotency key already used with a different request",
+          IdempotencyConflictException.CONFLICT_CODE);
     }
     if (record.failed) {
       throw new IdempotencyConflictException(
-          "A request with the same Idempotency-Key previously failed; use a new key to retry");
+          "A request with the same Idempotency-Key previously failed; use a new key to retry",
+          IdempotencyConflictException.CONFLICT_CODE);
     }
     if (record.completed) {
       return Optional.of(record.response);
