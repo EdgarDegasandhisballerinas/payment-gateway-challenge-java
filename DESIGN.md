@@ -169,7 +169,7 @@ An idempotency key is marked `FAILED` on failure rather than deleted; see Sectio
 
 ## 7. Testing
 
-Test classes: `PaymentGatewayServiceTest` (short name ServiceTest, 16 Mockito unit tests), `PaymentGatewayControllerTest` (short name ControllerTest, 44 MockMvc integration tests), and `ObservabilityTest` (short name ObservabilityTest, 7 integration tests).
+Test classes: `PaymentGatewayServiceTest` (short name ServiceTest, 16 Mockito unit tests), `PaymentGatewayControllerTest` (short name ControllerTest, 44 MockMvc integration tests), `ObservabilityTest` (short name ObservabilityTest, 8 integration tests), and `PaymentsRepositoryTest` (short name RepositoryTest, 2 unit tests).
 
 ### 7.1 Happy path
 
